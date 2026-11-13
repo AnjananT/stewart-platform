@@ -20,3 +20,5 @@ __pycache__/
 # commanded-vs-measured evidence for Q2 and Q11 in the Dec 9 report: copy those into a tracked
 # folder (data/) rather than leaving them here, where nothing is backing them up.
 logs/
+
+CLAUDE.md
