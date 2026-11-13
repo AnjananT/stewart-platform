@@ -1,0 +1,22 @@
+# Patterns with a slash in them are anchored to THIS directory, so anything meant to match inside
+# arduino/ or pi/ needs the **/ prefix. (That is what broke when this file moved up from arduino/.)
+
+# PlatformIO
+.pio/
+
+# VS Code: regenerated per machine, with absolute paths inside. extensions.json is hand-written
+# and shared on purpose, so it stays tracked.
+**/.vscode/c_cpp_properties.json
+**/.vscode/launch.json
+**/.vscode/.browse.c_cpp.db*
+**/.vscode/ipch/
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/
+
+# Run logs. Ignored because tuning produces hundreds of throwaway runs, BUT the keeper runs are the
+# commanded-vs-measured evidence for Q2 and Q11 in the Dec 9 report: copy those into a tracked
+# folder (data/) rather than leaving them here, where nothing is backing them up.
+logs/
