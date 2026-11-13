@@ -1,0 +1,26 @@
+{
+  "camera_index": 0,
+  "width": 640,
+  "height": 480,
+  "exposure": -5,
+  "lower_hsv": [
+    7,
+    146,
+    100
+  ],
+  "upper_hsv": [
+    21,
+    255,
+    255
+  ],
+  "center_px": [
+    320,
+    240
+  ],
+  "rim_px": [
+    540,
+    240
+  ],
+  "plate_radius_m": 0.15,
+  "ball_radius_m": 0.02
+}
