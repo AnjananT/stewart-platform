@@ -1,11 +1,12 @@
 """Sensor-agnostic PID.
 
-Uses the measured dt between samples and takes the derivative on the measurement (no kick when the
-setpoint changes) through a low-pass filter. The integral is clamped, doesn't integrate while the output
-is saturated, and is cleared when the setpoint changes. Within the deadband I stops growing; P and D always
+Uses the measured dt between samples and low-pass filters the measured velocity. A smooth moving
+reference can supply its own velocity for derivative feedback. The integral is clamped, doesn't
+integrate while the output is saturated, and is cleared on discrete setpoint changes. Within the deadband I stops growing; P and D always
 see the full error. With reset_i_at_target, I is also cleared whenever the ball reaches the target (the error
 crosses zero or enters the deadband). Without it, I just keeps its value in the deadband, like shawnytron's.
 Units follow the PositionSource (meters); the output is the servo command, clamped to +/-out_limit.
+Callers can limit the proportional push or pause integration without resetting the velocity estimate.
 """
 import math
 
@@ -35,8 +36,8 @@ class PID:
         self.t_prev = None
         self.terms = (0.0, 0.0, 0.0)
 
-    def update(self, setpoint, x, t):
-        if self.sp_prev is not None and abs(setpoint - self.sp_prev) > 0.001:
+    def update(self, setpoint, x, t, *, proportional_scale=1.0, integrate=True, setpoint_velocity=None):
+        if setpoint_velocity is None and self.sp_prev is not None and abs(setpoint - self.sp_prev) > 0.001:
             self.i_term = 0.0     # I was built up for the old target and would push the ball past the new one
             self.err_prev = None
         self.sp_prev = setpoint
@@ -61,10 +62,10 @@ class PID:
             self.x_prev, self.t_prev = x, t
         # else dt == 0 (repeated timestamp): keep the old velocity and x_prev
 
-        p = self.kp * err
-        d = -self.kd * self.vel
+        p = self.kp * err * proportional_scale
+        d = self.kd * ((0.0 if setpoint_velocity is None else setpoint_velocity) - self.vel)
         # No integrating in the deadband, nor while saturated (the command can't follow, so I would wind up).
-        if new_step and not in_band and abs(p + self.i_term + d) < self.out_limit:
+        if integrate and new_step and not in_band and abs(p + self.i_term + d) < self.out_limit:
             self.i_term = clamp(self.i_term + self.ki * err * dt, self.i_limit)
         self.terms = (p, self.i_term, d)
         return clamp(p + self.i_term + d, self.out_limit)

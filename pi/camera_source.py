@@ -19,7 +19,9 @@ metres-per-pixel number works everywhere on it. A camera at a noticeable angle i
 an ellipse and needs a homography instead; the live view draws the calibrated rim so you can see
 whether that assumption is holding.
 """
+import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -31,15 +33,21 @@ CONFIG = Path(__file__).parent / "camera.json"
 DEFAULT_BALL_RADIUS_M = 0.020    # 40 mm ping pong ball, same as the beam
 
 
-def open_camera(index, width=640, height=480, fps=30, exposure=None):
+def open_camera(index, width=640, height=480, fps=30, exposure=None, fourcc=None):
     backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY   # DSHOW opens much faster
+    if sys.platform.startswith("linux") and isinstance(index, str):
+        backend = cv2.CAP_V4L2  # allow a persistent /dev/v4l/by-id device path
     cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
         raise RuntimeError(f"can't open camera {index}")
+    if fourcc is not None:
+        cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     cap.set(cv2.CAP_PROP_FPS, fps)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)    # newest frame, not a queue of stale ones
+    # V4L2 needs a buffer queued while OpenCV reads the previous frame. With one
+    # buffer the C270 delivered 15 fps in a 30 fps mode.
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 2 if cap.getBackendName() == "V4L2" else 1)
     if exposure is not None:
         set_exposure(cap, exposure)
     return cap
@@ -53,7 +61,7 @@ def set_exposure(cap, value):
     """
     if sys.platform != "win32":
         cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)    # V4L2: 1 = manual; DSHOW goes manual when set
-    cap.set(cv2.CAP_PROP_EXPOSURE, value)
+    return cap.set(cv2.CAP_PROP_EXPOSURE, value)
 
 
 def blobs(mask):
@@ -73,18 +81,24 @@ def is_ball(r, roundness, radius_px=None):
     return r >= 5 and roundness >= 0.4
 
 
-def find_ball(frame, lower_hsv, upper_hsv, roi=None, radius_px=None):
+def inside_plate(point, plate):
+    center, radius = plate
+    return math.dist(point, center) <= radius
+
+
+def find_ball(frame, lower_hsv, upper_hsv, roi=None, radius_px=None, *, plate=None):
     """Returns (((x, y), radius) in pixels or None, mask).
 
-    Only round blobs about the ball's size count: a ball-coloured patch of plate, a hand, or glare
-    must not be mistaken for the ball.
+    Require a round blob about the ball's size. When a plate is supplied, gate the
+    blob's center independently of the mask used to capture its outline.
     """
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = cv2.inRange(hsv, np.array(lower_hsv, np.uint8), np.array(upper_hsv, np.uint8))
     if roi is not None:
         mask &= roi
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, None, iterations=2)   # erode then dilate: drops specks
-    balls = [(c, r) for c, r, roundness in blobs(mask) if is_ball(r, roundness, radius_px)]
+    balls = [(c, r) for c, r, roundness in blobs(mask)
+             if is_ball(r, roundness, radius_px) and (plate is None or inside_plate(c, plate))]
     return (max(balls, key=lambda b: b[1]) if balls else None), mask
 
 
@@ -94,10 +108,19 @@ def plate_radius_px(center_px, rim_px):
 
 def plate_roi(shape, center_px, rim_px, inset=0.97):
     """The plate disc, very slightly inset so the rim itself is not part of the search."""
+    return disk_mask(shape, center_px, inset * plate_radius_px(center_px, rim_px))
+
+
+def disk_mask(shape, center_px, radius_px):
     roi = np.zeros(shape[:2], np.uint8)
-    r = int(inset * plate_radius_px(center_px, rim_px))
-    cv2.circle(roi, (int(center_px[0]), int(center_px[1])), r, 255, -1)
+    cv2.circle(roi, (int(center_px[0]), int(center_px[1])), int(radius_px), 255, -1)
     return roi
+
+
+def ball_search_mask(shape, plate, ball_radius_px):
+    center, radius = plate
+    # The visible ball can extend past the rim even when its center is on the plate.
+    return disk_mask(shape, center, radius + 1.6 * ball_radius_px)
 
 
 def plate_xy_m(px, center_px, m_per_px):
@@ -116,13 +139,19 @@ class CameraSource:
     def __init__(self, config_path=CONFIG):
         self.cfg = json.loads(Path(config_path).read_text())
         c = self.cfg
-        self.cap = open_camera(c["camera_index"], c["width"], c["height"], exposure=c.get("exposure"))
         self.center_px = c["center_px"]
-        self.m_per_px = c["plate_radius_m"] / plate_radius_px(c["center_px"], c["rim_px"])
+        self.plate = (self.center_px, plate_radius_px(self.center_px, c["rim_px"]))
+        if not math.isfinite(self.plate[1]) or self.plate[1] <= 0:
+            raise ValueError("camera calibration needs distinct center and rim points")
+        if not math.isfinite(c["plate_radius_m"]) or c["plate_radius_m"] <= 0:
+            raise ValueError("camera calibration needs a positive plate radius")
+        self.m_per_px = c["plate_radius_m"] / self.plate[1]
         self.ball_radius_m = c.get("ball_radius_m", DEFAULT_BALL_RADIUS_M)
         self.radius_px = self.ball_radius_m / self.m_per_px
+        self.cap = open_camera(c["camera_index"], c["width"], c["height"],
+                               exposure=c.get("exposure"), fourcc=c.get("fourcc"))
         self.roi = None                  # built from the first frame's size
-        self.frame = self.ball = None    # last frame and detection, for the live view
+        self.frame = self.ball = self.mask = None  # latest processed frame and detection
 
     def read(self):
         ok, frame = self.cap.read()
@@ -131,28 +160,46 @@ class CameraSource:
             return None
         c = self.cfg
         if self.roi is None:
-            self.roi = plate_roi(frame.shape, c["center_px"], c["rim_px"])
+            self.roi = ball_search_mask(frame.shape, self.plate, self.radius_px)
         self.frame = frame
-        self.ball, _ = find_ball(frame, c["lower_hsv"], c["upper_hsv"], self.roi, self.radius_px)
+        self.ball, self.mask = find_ball(frame, c["lower_hsv"], c["upper_hsv"],
+                                         self.roi, self.radius_px, plate=self.plate)
         if self.ball is None:
             return False, 0.0, 0.0, t
         x, y = plate_xy_m(self.ball[0], self.center_px, self.m_per_px)
         return True, x, y, t
 
-    def view(self, target_m=None):
-        """Annotated copy of the latest frame: plate rim, detected ball, and a target if given."""
-        frame, c = self.frame, self.cfg
+    def view(self, target_m=None, *, start_radius_m=None, path_m=(), close_path=True, path_labels=(), trail_m=()):
+        """Annotated frame with optional target and start area."""
+        frame = self.frame
         if frame is None:
             return None
         view = frame.copy()
         cx, cy = int(self.center_px[0]), int(self.center_px[1])
-        r = int(plate_radius_px(c["center_px"], c["rim_px"]))
+        r = int(self.plate[1])
         cv2.circle(view, (cx, cy), r, (255, 255, 255), 1)
+
+        def pixel(point):
+            x, y = point
+            return int(cx + x / self.m_per_px), int(cy - y / self.m_per_px)
+
+        if path_m:
+            path = np.array([pixel(point) for point in path_m], dtype=np.int32)
+            path_color = (242, 205, 75)
+            cv2.polylines(view, [path], close_path, path_color, 2, cv2.LINE_AA)
+            for (x, y), label in zip(path, path_labels):
+                cv2.circle(view, (x, y), 4, path_color, -1, cv2.LINE_AA)
+                origin = (x + 9, y - 8)
+                cv2.putText(view, label, origin, cv2.FONT_HERSHEY_SIMPLEX, 0.56, (15, 21, 24), 4, cv2.LINE_AA)
+                cv2.putText(view, label, origin, cv2.FONT_HERSHEY_SIMPLEX, 0.56, path_color, 1, cv2.LINE_AA)
+        if len(trail_m) > 1:
+            trail = np.array([pixel(point) for point in trail_m], dtype=np.int32)
+            cv2.polylines(view, [trail], False, (126, 231, 145), 2, cv2.LINE_AA)
+        if start_radius_m is not None:
+            cv2.circle(view, (cx, cy), round(start_radius_m / self.m_per_px), (255, 190, 60), 2)
         cv2.drawMarker(view, (cx, cy), (255, 255, 255), cv2.MARKER_CROSS, 10, 1)
         if target_m is not None:
-            tx = int(cx + target_m[0] / self.m_per_px)
-            ty = int(cy - target_m[1] / self.m_per_px)
-            cv2.drawMarker(view, (tx, ty), (255, 0, 255), cv2.MARKER_CROSS, 24, 2)
+            cv2.drawMarker(view, pixel(target_m), (255, 0, 255), cv2.MARKER_CROSS, 24, 2)
         if self.ball is not None:
             (bx, by), br = self.ball
             cv2.circle(view, (int(bx), int(by)), int(br), (0, 255, 0), 2)
@@ -170,7 +217,12 @@ class CameraSource:
 
 
 def main():
-    with CameraSource() as cam:
+    parser = argparse.ArgumentParser(description="Preview ball tracking on the platform.")
+    parser.add_argument("--config", type=Path, default=CONFIG, help="use a different camera calibration")
+    parser.add_argument("--mask", action="store_true", help="show the orange detection mask")
+    args = parser.parse_args()
+
+    with CameraSource(args.config) as cam:
         n, t0, fps = 0, time.perf_counter(), 0.0
         while True:
             s = cam.read()
@@ -187,6 +239,8 @@ def main():
                     else f"no ball   {fps:4.1f} fps")
             cv2.putText(view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 2)
             cv2.imshow("camera_source (q to quit)", view)
+            if args.mask:
+                cv2.imshow("orange mask", cam.mask)
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     cv2.destroyAllWindows()

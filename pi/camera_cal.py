@@ -2,6 +2,7 @@
 
     python camera_cal.py                     # camera 0
     python camera_cal.py --cam 1             # a USB webcam on a laptop that has a built-in one
+    python camera_cal.py --config path.json  # read and update a separate calibration
     python camera_cal.py --radius-mm 100     # real plate radius (default: the saved value)
 
 Order of work:
@@ -25,15 +26,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from camera_source import (CONFIG, DEFAULT_BALL_RADIUS_M, blobs, is_ball, open_camera,
-                           plate_radius_px, plate_roi, set_exposure)
+from camera_source import (CONFIG, DEFAULT_BALL_RADIUS_M, ball_search_mask, blobs, inside_plate,
+                           is_ball, open_camera, plate_radius_px, set_exposure)
 
 HSV_MARGIN = np.array([6, 60, 60])        # how far around the sampled colours to open the window
 
 
-def load():
-    if CONFIG.exists():
-        return json.loads(CONFIG.read_text())
+def load(config_path=CONFIG):
+    if config_path.exists():
+        return json.loads(config_path.read_text())
     return {"camera_index": 0, "width": 640, "height": 480, "exposure": -5,
             "lower_hsv": [0, 120, 80], "upper_hsv": [25, 255, 255],
             "center_px": [320, 240], "rim_px": [520, 240],
@@ -76,10 +77,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cam", type=int, default=None, help="camera index")
+    ap.add_argument("--config", type=Path, default=CONFIG, help="camera calibration to read and update")
     ap.add_argument("--radius-mm", type=float, default=None, help="real plate radius in mm")
     args = ap.parse_args()
 
-    cfg = load()
+    cfg = load(args.config)
     if args.cam is not None:
         cfg["camera_index"] = args.cam
     if args.radius_mm is not None:
@@ -87,7 +89,8 @@ def main():
 
     cal = Cal(cfg)
     exposure = cfg.get("exposure", -5)
-    cap = open_camera(cfg["camera_index"], cfg["width"], cfg["height"], exposure=exposure)
+    cap = open_camera(cfg["camera_index"], cfg["width"], cfg["height"],
+                      exposure=exposure, fourcc=cfg.get("fourcc"))
     cv2.namedWindow("camera")
     cv2.setMouseCallback("camera", cal.on_mouse)
     print(__doc__)
@@ -100,20 +103,20 @@ def main():
         cal.hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
         lo, hi = cal.bounds()
 
-        roi = plate_roi(frame.shape, cal.center, cal.rim)
-        mask = cv2.inRange(cal.hsv, lo.astype(np.uint8), hi.astype(np.uint8)) & roi
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, None, iterations=2)
-
         r_px = plate_radius_px(cal.center, cal.rim)
         m_per_px = cfg["plate_radius_m"] / max(r_px, 1.0)
         ball_px = cfg.get("ball_radius_m", DEFAULT_BALL_RADIUS_M) / m_per_px
+        plate = (cal.center, r_px)
+        roi = ball_search_mask(frame.shape, plate, ball_px)
+        mask = cv2.inRange(cal.hsv, lo.astype(np.uint8), hi.astype(np.uint8)) & roi
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, None, iterations=2)
 
         view = frame.copy()
         cv2.circle(view, tuple(map(int, cal.center)), int(r_px), (255, 255, 255), 1)
         cv2.drawMarker(view, tuple(map(int, cal.center)), (255, 255, 255), cv2.MARKER_CROSS, 12, 1)
         cv2.circle(view, (40, 60), int(ball_px), (255, 255, 0), 1)       # expected ball size
         for (bx, by), r, roundness in blobs(mask):
-            good = is_ball(r, roundness, ball_px)
+            good = is_ball(r, roundness, ball_px) and inside_plate((bx, by), plate)
             cv2.circle(view, (int(bx), int(by)), int(r), (0, 255, 0) if good else (0, 0, 255), 2)
             cv2.putText(view, f"{r:.0f} {roundness:.2f}", (int(bx) + 8, int(by)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0) if good else (0, 0, 255), 1)
@@ -132,6 +135,8 @@ def main():
             cal.samples.clear()
             print("  colour samples cleared")
         if k in (ord("-"), ord("=")):
+            if exposure is None:
+                exposure = round(cap.get(cv2.CAP_PROP_EXPOSURE))
             exposure += -1 if k == ord("-") else 1
             set_exposure(cap, exposure)
             print(f"  exposure {exposure}")
@@ -141,16 +146,16 @@ def main():
                lower_hsv=[int(v) for v in lo], upper_hsv=[int(v) for v in hi],
                center_px=[int(v) for v in cal.center], rim_px=[int(v) for v in cal.rim])
     cfg.setdefault("ball_radius_m", DEFAULT_BALL_RADIUS_M)
-    CONFIG.write_text(json.dumps(cfg, indent=2))
+    args.config.write_text(json.dumps(cfg, indent=2))
     cap.release()
     cv2.destroyAllWindows()
 
     r_px = plate_radius_px(cfg["center_px"], cfg["rim_px"])
-    print(f"\nwrote {CONFIG}")
+    print(f"\nwrote {args.config}")
     print(f"  plate {cfg['plate_radius_m'] * 1000:.0f} mm radius = {r_px:.0f} px"
           f"  ({cfg['plate_radius_m'] / r_px * 1000:.2f} mm/px)")
     print(f"  HSV {cfg['lower_hsv']} .. {cfg['upper_hsv']}")
-    print("check it with:  python camera_source.py")
+    print(f'check it with:  python camera_source.py --config "{args.config}" --mask')
 
 
 if __name__ == "__main__":

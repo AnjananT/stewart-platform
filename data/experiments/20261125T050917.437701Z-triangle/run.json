@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "started_utc": "2026-11-25T05:09:17.437701+00:00",
+  "mode": "triangle",
+  "release_mm": [
+    -56.382598876953125,
+    -77.34351418235086
+  ],
+  "path_mm": [
+    [
+      -57.13677171848257,
+      -30.99014871842357
+    ],
+    [
+      2.998453400407748,
+      64.93080376220198
+    ],
+    [
+      48.26444768850714,
+      -43.53783514741353
+    ],
+    [
+      0.0,
+      0.0
+    ]
+  ],
+  "settings": {
+    "waypoint_mm": 65,
+    "segment_s": 2,
+    "kp": 4,
+    "ki": 1,
+    "kd": 2.5,
+    "deadband_mm": 10,
+    "cutoff_hz": 4,
+    "pulse_us": 60,
+    "scheme": "smooth_ff"
+  },
+  "camera": {
+    "width": 960,
+    "height": 720,
+    "fourcc": "MJPG",
+    "exposure": 303,
+    "lower_hsv": [
+      7,
+      160,
+      35
+    ],
+    "upper_hsv": [
+      23,
+      255,
+      255
+    ],
+    "center_px": [
+      467,
+      340
+    ],
+    "rim_px": [
+      797,
+      340
+    ],
+    "plate_radius_m": 0.15,
+    "ball_radius_m": 0.02
+  },
+  "acceleration_per_us": [
+    [
+      -0.0015889200606611742,
+      -0.0013020452436716995
+    ],
+    [
+      -0.0028806770004377374,
+      0.0033315297471235693
+    ]
+  ],
+  "resting_pulses_us": [
+    715,
+    680,
+    775
+  ],
+  "changes": [],
+  "truncated": false,
+  "stop_reason": "Stopped.",
+  "sample_count": 414
+}

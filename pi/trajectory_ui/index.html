@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stewart Platform</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">Stewart platform</p>
+        <h1 id="mode-title">Stewart platform controls</h1>
+      </div>
+      <span id="mode" class="mode">Connecting</span>
+    </header>
+
+    <div class="workspace">
+      <div class="monitor">
+        <section class="panel">
+          <header class="panel-head">
+            <h2>Overhead camera</h2>
+            <span id="fps" class="readout">— capture fps</span>
+          </header>
+          <div class="video">
+            <canvas id="stream" role="img" aria-label="Overhead camera with the ball and target overlays" hidden></canvas>
+            <div id="camera-message">Opening the camera…</div>
+          </div>
+          <div class="legend" aria-label="Camera overlay legend">
+            <span><i class="rim"></i>Calibrated rim</span>
+            <span id="path-legend" hidden><i class="path"></i><span id="path-label"></span></span>
+            <span><i class="target"></i>Target</span>
+            <span><i class="ball"></i>Ball and trail</span>
+          </div>
+        </section>
+        <section class="panel telemetry" aria-label="Tracking measurements">
+          <dl>
+            <div><dt>Ball position</dt><dd id="ball-position">—</dd></div>
+            <div><dt>Target error</dt><dd id="error">—</dd></div>
+            <div><dt id="rms-label">RMS error</dt><dd id="rms">—</dd></div>
+            <div><dt>Servo offsets A / B / C</dt><dd id="servo">—</dd></div>
+          </dl>
+          <p id="saturation" class="warning" hidden>Servo pulse limit reached.</p>
+        </section>
+      </div>
+
+      <aside class="controls" aria-label="Tracking controls">
+        <section class="panel setup">
+          <h2>Before starting</h2>
+          <div class="mode-picker" role="group" aria-label="Control mode">
+            <button type="button" data-mode="balance" aria-pressed="false" disabled>Balance</button>
+            <button type="button" data-mode="square" aria-pressed="false" disabled>Square</button>
+            <button type="button" data-mode="triangle" aria-pressed="false" disabled>Triangle</button>
+          </div>
+          <ul class="checks">
+            <li id="calibration" data-check>Waiting for a calibrated camera frame</li>
+            <li id="tags" data-check>Waiting for AprilTags 27, 33 and 45</li>
+            <li id="board" data-check>Waiting for Arduino check</li>
+            <li id="ball-ready" data-check>Waiting for a still ball in the start ring</li>
+          </ul>
+          <label class="confirm">
+            <input type="checkbox" id="rim-confirmed" disabled>
+            <span>The plate is level and the white circle matches the full rim.</span>
+          </label>
+          <p class="hint">If the outline misses the rim, reframe the camera and repeat the camera and tilt calibration.</p>
+          <label class="confirm">
+            <input type="checkbox" id="record-run" disabled>
+            <span>Record run data for graphs</span>
+          </label>
+          <div class="buttons">
+            <button id="connect" disabled>Check Arduino</button>
+            <button id="start" class="primary" disabled>Start</button>
+            <button id="stop" class="danger" disabled>Stop &amp; level</button>
+          </div>
+          <p id="notice" class="notice" role="status" hidden></p>
+          <p id="capture-note" class="hint" role="status" hidden></p>
+        </section>
+
+        <form id="tracking" class="panel tuning">
+          <h2 id="settings-title">Controller settings</h2>
+          <div class="fields">
+            <label data-path-mode="triangle" class="scheme-field" hidden>Tracking scheme
+              <select name="scheme" required disabled>
+                <option value="jump">Jump corner to corner</option>
+                <option value="constant">Slide at constant speed</option>
+                <option value="smooth_ff">Smooth slide + FF</option>
+              </select>
+            </label>
+            <label data-path-mode="square" hidden>Square side <span>mm</span><input name="side_mm" type="number" min="10" max="200" step="any" required disabled></label>
+            <label data-path-mode="square" hidden>Time per lap <span>s</span><input name="period_s" type="number" min="6" max="120" step="any" required disabled></label>
+            <label data-path-mode="triangle" hidden>Waypoint radius <span>mm</span><input name="waypoint_mm" type="number" min="25" max="100" step="any" required disabled></label>
+            <label data-path-mode="triangle" hidden>Time per move <span>s</span><input name="segment_s" type="number" min="2" max="20" step="any" required disabled></label>
+            <label>Position gain <span>Kp</span><input name="kp" type="number" min="0" max="20" step="any" required></label>
+            <label>Integral gain <span>Ki</span><input name="ki" type="number" min="0" max="5" step="any" required></label>
+            <label>Damping gain <span>Kd</span><input name="kd" type="number" min="0" max="10" step="any" required></label>
+            <label>Damping filter <span>Hz</span><input name="cutoff_hz" type="number" min="0.5" max="15" step="any" required></label>
+            <label>Position deadband <span>mm</span><input name="deadband_mm" type="number" min="0" max="35" step="any" required></label>
+            <label>Servo pulse limit <span>µs</span><input name="pulse_us" type="number" min="1" max="75" step="any" required></label>
+          </div>
+          <p id="settings-hint" class="hint"></p>
+          <div class="form-actions">
+            <button type="submit" disabled>Apply settings</button>
+            <output class="feedback" role="status"></output>
+          </div>
+        </form>
+
+        <details class="panel tuning">
+          <summary>Camera tuning</summary>
+          <form id="detection">
+            <fieldset disabled>
+              <div class="exposure">
+                <label>Exposure <span>camera units</span><input name="exposure" type="number" min="-100" max="10000" required></label>
+              </div>
+              <div class="color-bounds">
+                <p>Lower HSV</p>
+                <label>H<input name="low_h" type="number" min="0" max="179" required></label>
+                <label>S<input name="low_s" type="number" min="0" max="255" required></label>
+                <label>V<input name="low_v" type="number" min="0" max="255" required></label>
+                <p>Upper HSV</p>
+                <label>H<input name="high_h" type="number" min="0" max="179" required></label>
+                <label>S<input name="high_s" type="number" min="0" max="255" required></label>
+                <label>V<input name="high_v" type="number" min="0" max="255" required></label>
+              </div>
+              <p class="hint">Exposure and color thresholds apply immediately to the live detector.</p>
+              <div class="form-actions">
+                <button type="submit">Apply camera settings</button>
+                <output class="feedback" role="status"></output>
+              </div>
+            </fieldset>
+          </form>
+        </details>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

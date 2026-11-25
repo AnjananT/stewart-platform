@@ -34,7 +34,11 @@ class StewartLink:
         time.sleep(2.0)                  # opening the port resets the Mega
         self.ser.reset_input_buffer()    # drop the boot banner
         self.timeouts = 0                # W lines seen: times we fed the watchdog too slowly
-        self.levels, self.limits = self._read_calibration()
+        try:
+            self.levels, self.limits = self._read_calibration()
+        except Exception:
+            self.ser.close()
+            raise
 
     # ---------------------------------------------------------------- plumbing
 
@@ -83,12 +87,13 @@ class StewartLink:
 
     def level(self):
         self.ser.write(b"O\n")
-        self._reply("O,")
+        return self._reply("O,") == "O,ok"
 
     def close(self):
         try:
-            self.level()
+            levelled = self.level()
             self.ser.flush()
+            return levelled
         finally:
             self.ser.close()
 
