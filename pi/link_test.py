@@ -19,7 +19,6 @@ from stewart_link import FEED_HZ, WATCHDOG_S, StewartLink
 
 LEG = "ABC"
 
-
 def feed(link, us, seconds):
     """Hold these pulse widths, resending fast enough to keep the watchdog fed."""
     period = 1.0 / FEED_HZ

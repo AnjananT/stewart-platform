@@ -1,0 +1,4 @@
+case,tracking_rms_mm,tracking_max_mm,contour_rms_mm,contour_max_mm,path_done_s
+"Jump corner to corner",59.01,115.31,1.56,3.74,8.884
+"Slide, constant speed",31.39,57.34,5.02,9.48,10.450
+"Smooth slide + FF",8.32,16.03,3.81,10.02,7.984
